@@ -7,6 +7,12 @@ on:
   push:
     branches: [ main ]
   workflow_dispatch:
+  schedule:
+    # Denně 00:20 Praha (23:20 UTC) – doporučené ceny z Atlasu (vč. naplánovaných změn)
+    - cron: '20 23 * * *'
+
+permissions:
+  contents: write
 
 jobs:
   deploy:
@@ -15,10 +21,29 @@ jobs:
       - name: Checkout repo
         uses: actions/checkout@v4
 
+      - name: Doporučené ceny z Atlasu
+        id: prices
+        run: python3 update-prices.py || python3 update-prices.py --offline
+
+      - name: Uložit změněné ceny do repa
+        if: steps.prices.outputs.changed == 'true'
+        run: |
+          git config user.name "beaufy-prices-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A -- '*.html' prices.json
+          git commit -m "Ceny z Atlasu: ${{ steps.prices.outputs.pages }}"
+          git push
+
+      - name: Plánovaný běh bez změny cen – nic nenasazovat
+        if: github.event_name == 'schedule' && steps.prices.outputs.changed != 'true'
+        run: echo "Ceny beze změny, deploy přeskočen." && echo "SKIP=1" >> "$GITHUB_ENV"
+
       - name: Inline partials (build-includes)
+        if: env.SKIP != '1'
         run: python3 build-includes.py
 
       - name: Write server secrets (Resend API key for contact form)
+        if: env.SKIP != '1'
         env:
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
         run: |
@@ -28,6 +53,7 @@ jobs:
           fi
 
       - name: Sync to Wedos via FTP
+        if: env.SKIP != '1'
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
           server: ${{ secrets.WEDOS_FTP_SERVER }}
@@ -44,6 +70,8 @@ jobs:
             **/_originals/**
             **/_partials/**
             **/build-includes.py
+            **/update-prices.py
+            **/prices.json
             **/index_backup_original.html
             **/.DS_Store
             **/.gitignore
@@ -53,6 +81,7 @@ jobs:
           log-level: standard
 
       - name: SEO Pipeline (IndexNow + FB Graph)
+        if: env.SKIP != '1'
         uses: LiorD78/seo-pipeline@v1
         with:
           host: www.beaufy.eu
